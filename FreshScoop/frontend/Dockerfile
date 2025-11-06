@@ -7,7 +7,7 @@ WORKDIR /app
 # Copy package.json and configuration files
 COPY package.json package.json
 COPY next.config.js next.config.js
-COPY postcss.config.mjs postcss.config.mjs
+COPY postcss.config.js postcss.config.js
 COPY tailwind.config.js tailwind.config.js
 COPY tsconfig.json tsconfig.json
 

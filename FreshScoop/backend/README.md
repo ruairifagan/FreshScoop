@@ -28,6 +28,7 @@ chmod +x run_local.sh
 ```
 
 These scripts will:
+
 1. Create a virtual environment if one doesn't exist
 2. Install all dependencies including the spaCy model
 3. Check if Docker and PostgreSQL container are running
@@ -59,9 +60,66 @@ Key environment variables (configured in app/core/config.py):
 - `static/`: Static files served by the application
 - `main.py`: Entry point for the application
 
+## Data Migration Utilities
+
+Two helper scripts live in `scripts/` to move organizations and feeds between
+databases. Both rely on the active `DATABASE_URL` (either from the environment
+or `.env`) to know which PostgreSQL instance to talk to.
+
+1. **Export from the legacy database**
+
+    Ensure `DATABASE_URL` points at the backup database, then run the exporter to
+    capture a JSON text snapshot (defaults to `organizations_feeds_dump.txt` in
+    the current directory):
+
+    ```bash
+    python scripts/export_orgs_and_feeds.py --output data/orgs_feeds_dump.txt
+    ```
+
+1. **Import into the new database**
+
+    Point `DATABASE_URL` at the destination database and run the importer against
+  the file produced above (pass an explicit path if the dump lives elsewhere):
+
+    ```bash
+    python scripts/import_orgs_and_feeds.py --input data/orgs_feeds_dump.txt
+    ```
+
+### Feed utilities
+
+- **Reset all feed priority tiers**
+
+  Ensure `DATABASE_URL` targets the database you want to update, then run:
+
+  ```bash
+  python scripts/reset_feed_priorities.py --priority 0
+  ```
+
+  Add `--only-active` if you want to update just the feeds where `is_active` is
+  true. The script preserves other feed attributes and reports how many rows it
+  touched.
+
+- **Clear feed history counters**
+
+  Use this when you want the scheduler to rebuild success metrics from scratch.
+  By default it also flips every feed to active:
+
+  ```bash
+  python scripts/reset_feed_history.py
+  ```
+
+  Add `--keep-inactive` to leave disabled feeds untouched, and `--priority` to
+  optionally set a new baseline `priority_tier` for all feeds in the same run.
+
+The importer preserves primary keys and resets the underlying sequences so
+future inserts continue without conflicts. Binary logo data is base64-encoded in
+the text file so that everything required for the organizations and feeds tables
+is transferred.
+
 ## Available API Endpoints
 
 The API includes endpoints for:
+
 - User authentication and management
 - Feed management (add, remove, update)
 - Article retrieval and filtering
@@ -72,8 +130,9 @@ The API includes endpoints for:
 ## API Documentation
 
 The API documentation is available at:
-- Swagger UI: http://localhost:8090/api/docs
-- ReDoc: http://localhost:8090/api/redoc
+
+- Swagger UI: <http://localhost:8090/api/docs>
+- ReDoc: <http://localhost:8090/api/redoc>
 
 ## Health and Status Endpoints
 
