@@ -90,7 +90,7 @@ class FeedScheduler:
                 priority_stats = defaultdict(int)
                 for p, _, _ in self.feed_priority_queue:
                     priority_tier = p + 10
-                    priority_stats[priority_tier] = 1
+                    priority_stats[priority_tier] += 1
                 for tier, count in sorted(priority_stats.items()):
                     logger.info(f'Priority tier {tier}: {count} feeds')
                 if self.problematic_feeds_queue:
@@ -107,30 +107,63 @@ class FeedScheduler:
                     with self.feed_queue_lock:
                         if not self.feed_priority_queue:
                             break
-                        initial_article_count = db.query(Article).filter(Article.feed_id == feed.id).count()
-                        logger.info(f'Processing feed (priority: {priority}, tier: {feed.priority_tier}): {feed.title}')
+                        priority, feed_id, feed = heapq.heappop(self.feed_priority_queue)
+
+                    start_time = time.monotonic()
+                    logger.info(
+                        'Processing feed id=%s (priority_score=%s, stored_tier=%s): %s',
+                        feed_id,
+                        priority,
+                        getattr(feed, 'priority_tier', None),
+                        feed.title,
+                    )
+
+                    try:
                         success, added_count, error_msg = process_feed_with_metrics(feed, db)
-                        update_feed_success_rate(self.feed_success_rates, feed.id, success, added_count)
-                        articles_added_total = articles_added_total + added_count
-                        if success:
-                            successful_count = successful_count + 1
-                            if added_count > 0:
-                                logger.info(f'Feed {feed.title} successfully added {added_count} articles')
-                            else:  # inserted
-                                logger.info(f'Feed {feed.title} processed successfully but no new articles were found')
-                        else:  # inserted
-                            if added_count == 0:
-                                logger.warning(f'Feed {feed.title} failed with error: {error_msg}')
-                                self.problematic_feeds_queue.append(feed)
-                                problematic_count = problematic_count + 1
-                            else:  # inserted
-                                logger.warning(f'Feed {feed.title} added {added_count} articles but had an error: {error_msg}')
-                        feeds_processed = feeds_processed + 1
+                    except Exception as exc:
+                        duration = time.monotonic() - start_time
+                        logger.exception(
+                            'Feed %s (id=%s) raised an exception after %.2fs',
+                            feed.title,
+                            feed_id,
+                            duration,
+                        )
+                        self.problematic_feeds_queue.append(feed)
+                        problematic_count += 1
+                        feeds_processed += 1
                         if not self._stop_event.is_set() and feeds_processed < len(feeds):
                             add_random_delay(0.5, 1.5)
-                        logger.error(f'Error processing feed {feed.url}: {e}')
-                        self.problematic_feeds_queue.append(feed)
-                        problematic_count = problematic_count + 1
+                        continue
+
+                    duration = time.monotonic() - start_time
+                    logger.info(
+                        'Finished feed id=%s in %.2fs (success=%s, articles_added=%s)',
+                        feed_id,
+                        duration,
+                        success,
+                        added_count,
+                    )
+
+                    update_feed_success_rate(self.feed_success_rates, feed.id, success, added_count)
+                    articles_added_total += added_count
+
+                    if success:
+                        successful_count += 1
+                        if added_count > 0:
+                            logger.info(f'Feed {feed.title} successfully added {added_count} articles')
+                        else:
+                            logger.info(f'Feed {feed.title} processed successfully but no new articles were found')
+                    else:
+                        if added_count == 0:
+                            logger.warning(f'Feed {feed.title} failed with error: {error_msg}')
+                            self.problematic_feeds_queue.append(feed)
+                            problematic_count += 1
+                        else:
+                            logger.warning(f'Feed {feed.title} added {added_count} articles but had an error: {error_msg}')
+
+                    feeds_processed += 1
+                    if not self._stop_event.is_set() and feeds_processed < len(feeds):
+                        add_random_delay(0.5, 1.5)
                 logger.info('Feed processing summary:')
                 logger.info(f'- Total processed: {feeds_processed} feeds')
                 logger.info(f'- Successful: {successful_count} feeds')
@@ -145,9 +178,6 @@ class FeedScheduler:
                 logger.info('COMPLETED FEED FETCHING TASK')
                 logger.info('=============================================')
                 
-                # Process the next feed in the queue
-                if self.feed_priority_queue:
-                    priority, feed_id, feed = heapq.heappop(self.feed_priority_queue)
         except Exception as e:
             logger.error(f'Error in fetch_all_feeds task: {e}')
             logger.info('=============================================')

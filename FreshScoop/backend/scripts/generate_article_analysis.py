@@ -180,7 +180,7 @@ async def process_articles(confirm=True, dry_run=False, limit=None, batch_size=B
                                 delete_article = True
                         
                         # Generate FLAN-T5 analysis if any are missing
-                        if not delete_article and (article.flant5_summary is None or 
+                        if (article.flant5_summary is None or 
                             article.flant5_sentiment is None or 
                             article.flant5_bias is None) and article.content:
                             try:
